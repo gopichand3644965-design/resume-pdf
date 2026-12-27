@@ -1,19 +1,31 @@
 import type { ResumeData, ResumeSectionKey } from '../types/resume';
 import { COLOR_THEMES, DEFAULT_SECTION_ORDER } from '../data/constants';
 import { createEmptyResume, createSampleResume } from '../data/defaultResume';
+import { getSupabaseClient } from './supabaseClient';
 
 const STORAGE_KEY = 'folioresume_student_data_v1';
+const CLOUD_ROW_ID = 'default';
+const RESUMES_TABLE = 'resumes';
+
+export type CloudSyncResult =
+  | { status: 'synced'; data?: ResumeData }
+  | { status: 'empty' }
+  | { status: 'unconfigured' }
+  | { status: 'error'; message: string };
 
 /**
- * Storage adapter interface designed so a REST/GraphQL/database backend
- * can replace or augment LocalStorage without changing UI components.
+ * Storage adapter interface designed so localStorage and Supabase cloud
+ * persistence work seamlessly together without changing UI components.
  */
 export interface ResumeStorageAdapter {
+  hasLocalData(): boolean;
   load(): ResumeData;
   save(data: ResumeData): void;
   clear(): void;
   exportJson(data: ResumeData): string;
   importJson(rawJson: string): ResumeData;
+  loadCloud(): Promise<CloudSyncResult>;
+  saveCloud(data: ResumeData): Promise<CloudSyncResult>;
 }
 
 function mergeSectionOrder(order: unknown): ResumeSectionKey[] {
@@ -23,7 +35,11 @@ function mergeSectionOrder(order: unknown): ResumeSectionKey[] {
   const result: ResumeSectionKey[] = [];
 
   for (const item of order) {
-    if (typeof item === 'string' && validSet.has(item as ResumeSectionKey) && !seen.has(item as ResumeSectionKey)) {
+    if (
+      typeof item === 'string' &&
+      validSet.has(item as ResumeSectionKey) &&
+      !seen.has(item as ResumeSectionKey)
+    ) {
       const key = item as ResumeSectionKey;
       seen.add(key);
       result.push(key);
@@ -114,14 +130,19 @@ export function sanitizeResumeData(raw: unknown): ResumeData {
 }
 
 export const localResumeStorage: ResumeStorageAdapter = {
+  hasLocalData(): boolean {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY) !== null;
+    } catch {
+      return false;
+    }
+  },
+
   load(): ResumeData {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        // First-time visit: seed with sample undergraduate resume so user sees a working template immediately
-        const sample = createSampleResume();
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sample));
-        return sample;
+        return createSampleResume();
       }
       return sanitizeResumeData(JSON.parse(raw));
     } catch {
@@ -133,7 +154,7 @@ export const localResumeStorage: ResumeStorageAdapter = {
     try {
       const payload: ResumeData = {
         ...data,
-        updatedAt: new Date().toISOString(),
+        updatedAt: data.updatedAt || new Date().toISOString(),
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch (err) {
@@ -161,5 +182,62 @@ export const localResumeStorage: ResumeStorageAdapter = {
     const sanitized = sanitizeResumeData(parsed);
     this.save(sanitized);
     return sanitized;
+  },
+
+  async loadCloud(): Promise<CloudSyncResult> {
+    const client = getSupabaseClient();
+    if (!client) return { status: 'unconfigured' };
+
+    try {
+      const { data, error } = await client
+        .from(RESUMES_TABLE)
+        .select('data, updated_at')
+        .eq('id', CLOUD_ROW_ID)
+        .maybeSingle();
+
+      if (error) {
+        return { status: 'error', message: error.message };
+      }
+      if (!data || !data.data) {
+        return { status: 'empty' };
+      }
+      const sanitized = sanitizeResumeData(data.data);
+      return { status: 'synced', data: sanitized };
+    } catch (err) {
+      return {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Unable to reach Supabase.',
+      };
+    }
+  },
+
+  async saveCloud(data: ResumeData): Promise<CloudSyncResult> {
+    const client = getSupabaseClient();
+    if (!client) return { status: 'unconfigured' };
+
+    try {
+      const payload: ResumeData = {
+        ...data,
+        updatedAt: new Date().toISOString(),
+      };
+      const { error } = await client.from(RESUMES_TABLE).upsert(
+        {
+          id: CLOUD_ROW_ID,
+          data: payload,
+          updated_at: payload.updatedAt,
+        },
+        { onConflict: 'id' }
+      );
+
+      if (error) {
+        return { status: 'error', message: error.message };
+      }
+      return { status: 'synced', data: payload };
+    } catch (err) {
+      return {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Unable to sync to Supabase.',
+      };
+    }
   },
 };

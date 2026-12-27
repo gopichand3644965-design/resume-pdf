@@ -30,8 +30,8 @@ import { SkillsSection } from './components/editor/SkillsSection';
 import { SocialLinksSection } from './components/editor/SocialLinksSection';
 import { ResumePreview } from './components/preview/ResumePreview';
 import { createEmptyResume, createSampleResume } from './data/defaultResume';
-import { downloadResumePdf } from './services/pdfGenerator';
 import { localResumeStorage } from './services/storage';
+import { isSupabaseConfigured } from './services/supabaseClient';
 import type { EditorTabId, OptionalSectionKey, ResumeData } from './types/resume';
 
 const NAV_ITEMS: { id: EditorTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -49,7 +49,10 @@ export function App() {
   const [isEditorUnlocked, setIsEditorUnlocked] = useState(false);
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<EditorTabId>('personal');
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'cloud-synced' | 'local-only'>(
+    isSupabaseConfigured ? 'cloud-synced' : 'local-only'
+  );
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [zoom, setZoom] = useState(0.76);
   const [clearModalOpen, setClearModalOpen] = useState(false);
@@ -58,6 +61,7 @@ export function App() {
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const isFirstRender = useRef(true);
+  const hasUserEditedRef = useRef(false);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -69,7 +73,26 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auto-save to LocalStorage with debounce only when editor is unlocked
+  // Background hydration from Supabase on mount (never blocks first paint)
+  useEffect(() => {
+    let active = true;
+    localResumeStorage.loadCloud().then((result) => {
+      if (!active || hasUserEditedRef.current) return;
+      if (result.status === 'synced' && result.data) {
+        localResumeStorage.save(result.data);
+        setResume(result.data);
+        setSaveStatus('cloud-synced');
+      } else if (result.status === 'error') {
+        console.warn('Supabase load skipped:', result.message);
+        setSaveStatus('local-only');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-save to LocalStorage (250ms) and Supabase (650ms) when editor is unlocked
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
@@ -79,11 +102,27 @@ export function App() {
       return;
     }
     setSaveStatus('saving');
-    const timer = setTimeout(() => {
+    const localTimer = setTimeout(() => {
       localResumeStorage.save(resume);
-      setSaveStatus('saved');
+      if (!isSupabaseConfigured) {
+        setSaveStatus('local-only');
+      }
     }, 250);
-    return () => clearTimeout(timer);
+
+    const cloudTimer = setTimeout(async () => {
+      if (!isSupabaseConfigured) return;
+      const res = await localResumeStorage.saveCloud(resume);
+      if (res.status === 'synced') {
+        setSaveStatus('cloud-synced');
+      } else {
+        setSaveStatus('local-only');
+      }
+    }, 650);
+
+    return () => {
+      clearTimeout(localTimer);
+      clearTimeout(cloudTimer);
+    };
   }, [resume, isEditorUnlocked]);
 
   const guardedSetResume = (updater: (prev: ResumeData) => ResumeData) => {
@@ -92,6 +131,7 @@ export function App() {
       showToast('Enter the access code to unlock editing.', 'error');
       return;
     }
+    hasUserEditedRef.current = true;
     setResume(updater);
   };
 
@@ -117,13 +157,18 @@ export function App() {
     return () => window.removeEventListener('resize', updateZoom);
   }, []);
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
     try {
+      const { downloadResumePdf } = await import('./services/pdfGenerator');
       const fileName = downloadResumePdf(resume);
       showToast(`Downloaded ${fileName} (ATS text-based PDF with clickable links)`);
     } catch (err) {
       console.error(err);
       showToast('Failed to generate PDF. Please check your entries and try again.', 'error');
+    } finally {
+      setIsDownloadingPdf(false);
     }
   };
 
@@ -154,6 +199,7 @@ export function App() {
       try {
         if (typeof reader.result !== 'string') throw new Error('Invalid file');
         const imported = localResumeStorage.importJson(reader.result);
+        hasUserEditedRef.current = true;
         setResume(imported);
         showToast('Resume data imported successfully.');
       } catch {
@@ -173,6 +219,7 @@ export function App() {
     localResumeStorage.clear();
     const empty = createEmptyResume();
     localResumeStorage.save(empty);
+    hasUserEditedRef.current = true;
     setResume(empty);
     setClearModalOpen(false);
     showToast('All resume data cleared.');
@@ -185,6 +232,7 @@ export function App() {
       return;
     }
     const sample = createSampleResume();
+    hasUserEditedRef.current = true;
     setResume(sample);
     setSampleModalOpen(false);
     showToast('Loaded sample B.Tech student resume.');
@@ -296,10 +344,15 @@ export function App() {
                     <RefreshCw className="w-3 h-3 animate-spin text-amber-500" />
                     <span>Saving changes...</span>
                   </>
+                ) : saveStatus === 'cloud-synced' ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    <span>Synced to Supabase &amp; browser</span>
+                  </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                    <span>Auto-saved to browser</span>
+                    <span>Saved locally in browser</span>
                   </>
                 )}
               </div>
@@ -317,11 +370,12 @@ export function App() {
             />
             <button
               type="button"
+              disabled={isDownloadingPdf}
               onClick={handleDownloadPdf}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 active:scale-[0.99] transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-70 transition-all cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>Download PDF</span>
+              <span>{isDownloadingPdf ? 'Generating...' : 'Download PDF'}</span>
             </button>
           </div>
         </div>
