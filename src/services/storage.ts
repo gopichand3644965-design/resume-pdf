@@ -1,7 +1,7 @@
 import type { ResumeData, ResumeSectionKey } from '../types/resume';
 import { COLOR_THEMES, DEFAULT_SECTION_ORDER } from '../data/constants';
 import { createEmptyResume } from '../data/defaultResume';
-import { getSupabaseClient } from './supabaseClient';
+import { fetchResumeRow, isSupabaseConfigured, upsertResumeRow } from './supabaseClient';
 
 const CLOUD_ROW_ID = 'default';
 const RESUMES_TABLE = 'resumes';
@@ -138,15 +138,10 @@ export const resumeDatabaseStorage: ResumeStorageAdapter = {
   },
 
   async loadCloud(): Promise<CloudSyncResult> {
-    const client = getSupabaseClient();
-    if (!client) return { status: 'unconfigured' };
+    if (!isSupabaseConfigured) return { status: 'unconfigured' };
 
     try {
-      const { data, error } = await client
-        .from(RESUMES_TABLE)
-        .select('data, updated_at')
-        .eq('id', CLOUD_ROW_ID)
-        .maybeSingle();
+      const { data, error } = await fetchResumeRow(RESUMES_TABLE, CLOUD_ROW_ID);
 
       if (error) {
         const missingTable =
@@ -169,22 +164,18 @@ export const resumeDatabaseStorage: ResumeStorageAdapter = {
   },
 
   async saveCloud(data: ResumeData): Promise<CloudSyncResult> {
-    const client = getSupabaseClient();
-    if (!client) return { status: 'unconfigured' };
+    if (!isSupabaseConfigured) return { status: 'unconfigured' };
 
     try {
       const payload: ResumeData = {
         ...data,
         updatedAt: new Date().toISOString(),
       };
-      const { error } = await client.from(RESUMES_TABLE).upsert(
-        {
-          id: CLOUD_ROW_ID,
-          data: payload,
-          updated_at: payload.updatedAt,
-        },
-        { onConflict: 'id' }
-      );
+      const { error } = await upsertResumeRow(RESUMES_TABLE, {
+        id: CLOUD_ROW_ID,
+        data: payload,
+        updated_at: payload.updatedAt,
+      });
 
       if (error) {
         const missingTable =

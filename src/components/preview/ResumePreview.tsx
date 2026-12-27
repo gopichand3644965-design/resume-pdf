@@ -25,7 +25,7 @@ interface ResumePreviewProps {
   zoom?: number;
 }
 
-export const ResumePreview: React.FC<ResumePreviewProps> = ({ data, zoom = 1 }) => {
+export const ResumePreview: React.FC<ResumePreviewProps> = React.memo(({ data, zoom = 1 }) => {
   const { personal, socialLinks, education, skills, projects, additionalSections, customization } = data;
   const theme = getTheme(customization.colorThemeId);
   const fontSizeOpt = getFontSizeOption(customization.fontSize);
@@ -480,4 +480,6 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({ data, zoom = 1 }) 
       </article>
     </div>
   );
-};
+});
+
+ResumePreview.displayName = 'ResumePreview';

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -23,17 +23,34 @@ import {
 } from 'lucide-react';
 import { EditorLockGate } from './components/common/EditorLockGate';
 import { ConfirmModal } from './components/common/FormPrimitives';
-import { AdditionalSections } from './components/editor/AdditionalSections';
-import { CustomizationSection } from './components/editor/CustomizationSection';
-import { EducationSection } from './components/editor/EducationSection';
-import { PersonalSection } from './components/editor/PersonalSection';
-import { ProjectsSection } from './components/editor/ProjectsSection';
-import { SkillsSection } from './components/editor/SkillsSection';
-import { SocialLinksSection } from './components/editor/SocialLinksSection';
 import { ResumePreview } from './components/preview/ResumePreview';
 import { createEmptyResume, createSampleResume } from './data/defaultResume';
 import { resumeDatabaseStorage } from './services/storage';
 import type { EditorTabId, OptionalSectionKey, ResumeData } from './types/resume';
+
+const PersonalSection = lazy(() =>
+  import('./components/editor/PersonalSection').then((m) => ({ default: m.PersonalSection }))
+);
+const EducationSection = lazy(() =>
+  import('./components/editor/EducationSection').then((m) => ({ default: m.EducationSection }))
+);
+const SocialLinksSection = lazy(() =>
+  import('./components/editor/SocialLinksSection').then((m) => ({ default: m.SocialLinksSection }))
+);
+const ProjectsSection = lazy(() =>
+  import('./components/editor/ProjectsSection').then((m) => ({ default: m.ProjectsSection }))
+);
+const SkillsSection = lazy(() =>
+  import('./components/editor/SkillsSection').then((m) => ({ default: m.SkillsSection }))
+);
+const AdditionalSections = lazy(() =>
+  import('./components/editor/AdditionalSections').then((m) => ({ default: m.AdditionalSections }))
+);
+const CustomizationSection = lazy(() =>
+  import('./components/editor/CustomizationSection').then((m) => ({
+    default: m.CustomizationSection,
+  }))
+);
 
 const NAV_ITEMS: { id: EditorTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'personal', label: 'Personal Info', icon: User },
@@ -519,7 +536,16 @@ export function App() {
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:max-h-[calc(100vh-57px)]">
             {isEditorUnlocked ? (
               <div className="space-y-6">
-                {renderActiveEditor()}
+                <Suspense
+                  fallback={
+                    <div className="flex items-center justify-center py-12 text-xs text-slate-500 gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                      Loading editor section...
+                    </div>
+                  }
+                >
+                  {renderActiveEditor()}
+                </Suspense>
 
                 {/* Mobile utility controls when unlocked */}
                 <div className="flex md:hidden flex-wrap gap-2 pt-4 border-t border-slate-200">
