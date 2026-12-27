@@ -9,17 +9,20 @@ import {
   FolderGit2,
   GraduationCap,
   Layers,
+  Lock,
   Palette,
   RefreshCw,
   Share2,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   User,
   Wrench,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { EditorLockGate } from './components/common/EditorLockGate';
 import { ConfirmModal } from './components/common/FormPrimitives';
 import { AdditionalSections } from './components/editor/AdditionalSections';
 import { CustomizationSection } from './components/editor/CustomizationSection';
@@ -46,6 +49,8 @@ const NAV_ITEMS: { id: EditorTabId; label: string; icon: React.ComponentType<{ c
 
 export function App() {
   const [resume, setResume] = useState<ResumeData>(() => localResumeStorage.load());
+  const [isEditorUnlocked, setIsEditorUnlocked] = useState(false);
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<EditorTabId>('personal');
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
@@ -68,10 +73,13 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auto-save to LocalStorage with debounce
+  // Auto-save to LocalStorage with debounce only when editor is unlocked
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
+      return;
+    }
+    if (!isEditorUnlocked) {
       return;
     }
     setSaveStatus('saving');
@@ -80,7 +88,25 @@ export function App() {
       setSaveStatus('saved');
     }, 250);
     return () => clearTimeout(timer);
-  }, [resume]);
+  }, [resume, isEditorUnlocked]);
+
+  const guardedSetResume = (updater: (prev: ResumeData) => ResumeData) => {
+    if (!isEditorUnlocked) {
+      setUnlockModalOpen(true);
+      showToast('Enter the access code to unlock editing.', 'error');
+      return;
+    }
+    setResume(updater);
+  };
+
+  const requireUnlockedAction = (action: () => void) => {
+    if (!isEditorUnlocked) {
+      setUnlockModalOpen(true);
+      showToast('Editor is locked. Submit access code to make changes.', 'error');
+      return;
+    }
+    action();
+  };
 
   // Responsive initial zoom
   useEffect(() => {
@@ -119,6 +145,12 @@ export function App() {
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isEditorUnlocked) {
+      e.target.value = '';
+      setUnlockModalOpen(true);
+      showToast('Editor is locked. Submit access code to import changes.', 'error');
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -137,6 +169,11 @@ export function App() {
   };
 
   const handleClearAll = () => {
+    if (!isEditorUnlocked) {
+      setClearModalOpen(false);
+      setUnlockModalOpen(true);
+      return;
+    }
     localResumeStorage.clear();
     const empty = createEmptyResume();
     localResumeStorage.save(empty);
@@ -146,6 +183,11 @@ export function App() {
   };
 
   const handleLoadSample = () => {
+    if (!isEditorUnlocked) {
+      setSampleModalOpen(false);
+      setUnlockModalOpen(true);
+      return;
+    }
     const sample = createSampleResume();
     setResume(sample);
     setSampleModalOpen(false);
@@ -159,9 +201,9 @@ export function App() {
           <PersonalSection
             personal={resume.personal}
             showProfileImageInPreview={resume.customization.showProfileImageInPreview}
-            onChange={(personal) => setResume((prev) => ({ ...prev, personal }))}
+            onChange={(personal) => guardedSetResume((prev) => ({ ...prev, personal }))}
             onToggleProfileImage={(show) =>
-              setResume((prev) => ({
+              guardedSetResume((prev) => ({
                 ...prev,
                 customization: { ...prev.customization, showProfileImageInPreview: show },
               }))
@@ -172,28 +214,28 @@ export function App() {
         return (
           <EducationSection
             education={resume.education}
-            onChange={(education) => setResume((prev) => ({ ...prev, education }))}
+            onChange={(education) => guardedSetResume((prev) => ({ ...prev, education }))}
           />
         );
       case 'social':
         return (
           <SocialLinksSection
             links={resume.socialLinks}
-            onChange={(socialLinks) => setResume((prev) => ({ ...prev, socialLinks }))}
+            onChange={(socialLinks) => guardedSetResume((prev) => ({ ...prev, socialLinks }))}
           />
         );
       case 'projects':
         return (
           <ProjectsSection
             projects={resume.projects}
-            onChange={(projects) => setResume((prev) => ({ ...prev, projects }))}
+            onChange={(projects) => guardedSetResume((prev) => ({ ...prev, projects }))}
           />
         );
       case 'skills':
         return (
           <SkillsSection
             skills={resume.skills}
-            onChange={(skills) => setResume((prev) => ({ ...prev, skills }))}
+            onChange={(skills) => guardedSetResume((prev) => ({ ...prev, skills }))}
           />
         );
       case 'additional':
@@ -202,13 +244,13 @@ export function App() {
             sections={resume.additionalSections}
             visibleSections={resume.customization.visibleSections}
             onChangeSection={(key: OptionalSectionKey, items) =>
-              setResume((prev) => ({
+              guardedSetResume((prev) => ({
                 ...prev,
                 additionalSections: { ...prev.additionalSections, [key]: items },
               }))
             }
             onToggleVisibility={(key: OptionalSectionKey, visible) =>
-              setResume((prev) => ({
+              guardedSetResume((prev) => ({
                 ...prev,
                 customization: {
                   ...prev.customization,
@@ -222,7 +264,7 @@ export function App() {
         return (
           <CustomizationSection
             customization={resume.customization}
-            onChange={(customization) => setResume((prev) => ({ ...prev, customization }))}
+            onChange={(customization) => guardedSetResume((prev) => ({ ...prev, customization }))}
           />
         );
     }
@@ -248,7 +290,12 @@ export function App() {
                 </span>
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                {saveStatus === 'saving' ? (
+                {!isEditorUnlocked ? (
+                  <>
+                    <Lock className="w-3 h-3 text-amber-600" />
+                    <span className="text-amber-700 font-medium">Locked (View &amp; PDF only)</span>
+                  </>
+                ) : saveStatus === 'saving' ? (
                   <>
                     <RefreshCw className="w-3 h-3 animate-spin text-amber-500" />
                     <span>Saving changes...</span>
@@ -276,7 +323,37 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setSampleModalOpen(true)}
+              onClick={() => {
+                if (isEditorUnlocked) {
+                  setIsEditorUnlocked(false);
+                  showToast('Editor locked. Changes are now protected.');
+                } else {
+                  setUnlockModalOpen(true);
+                }
+              }}
+              title={isEditorUnlocked ? 'Lock editor' : 'Unlock editor with access code'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isEditorUnlocked
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              {isEditorUnlocked ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Unlocked</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Unlock Edit</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
               title="Load sample student resume"
               className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
@@ -296,7 +373,7 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => importInputRef.current?.click()}
+              onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
               title="Import resume JSON backup"
               className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
@@ -306,7 +383,7 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setClearModalOpen(true)}
+              onClick={() => requireUnlockedAction(() => setClearModalOpen(true))}
               title="Clear all resume data"
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
@@ -377,7 +454,7 @@ export function App() {
             <span className="text-slate-300">|</span>
             <button
               type="button"
-              onClick={() => importInputRef.current?.click()}
+              onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
               className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
             >
               Import
@@ -385,7 +462,7 @@ export function App() {
             <span className="text-slate-300">|</span>
             <button
               type="button"
-              onClick={() => setSampleModalOpen(true)}
+              onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
               className="text-xs font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer"
             >
               Sample
@@ -440,9 +517,19 @@ export function App() {
               </div>
             </nav>
 
-            {/* Form Body */}
+            {/* Form Body (Protected by Access Code) */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:max-h-[calc(100vh-57px)]">
-              {renderActiveEditor()}
+              {isEditorUnlocked ? (
+                renderActiveEditor()
+              ) : (
+                <EditorLockGate
+                  onUnlock={() => {
+                    setIsEditorUnlocked(true);
+                    setUnlockModalOpen(false);
+                    showToast('Editor unlocked. You can now make changes.');
+                  }}
+                />
+              )}
             </div>
           </section>
         )}
@@ -533,6 +620,27 @@ export function App() {
         onConfirm={handleLoadSample}
         onCancel={() => setSampleModalOpen(false)}
       />
+
+      {unlockModalOpen && !isEditorUnlocked && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unlock Resume Editor"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-200">
+            <EditorLockGate
+              compact
+              onUnlock={() => {
+                setIsEditorUnlocked(true);
+                setUnlockModalOpen(false);
+                showToast('Editor unlocked. You can now make changes.');
+              }}
+              onCancel={() => setUnlockModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

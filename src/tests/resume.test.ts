@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyResume, createSampleResume } from '../data/defaultResume';
 import { generateResumePdfDocument, toPdfSafeText } from '../services/pdfGenerator';
 import { sanitizeResumeData } from '../services/storage';
+import { verifyEditCode } from '../utils/accessLock';
 import { getActiveOrderedSections } from '../utils/resumeHelpers';
 import { normalizeUrl, validateEmail, validatePhone, validateUrl } from '../utils/validation';
 
@@ -132,5 +133,15 @@ describe('Text-based ATS PDF generation', () => {
     const pdfContent = extractPdfAscii(doc);
     expect(pdfContent).not.toContain('EDUCATION');
     expect(pdfContent).not.toContain('PROJECTS');
+  });
+});
+
+describe('Editor access code verification', () => {
+  it('accepts only the exact access code and rejects incorrect values', () => {
+    expect(verifyEditCode('Gopi@3644965')).toBe(true);
+    expect(verifyEditCode('')).toBe(false);
+    expect(verifyEditCode('gopi@3644965')).toBe(false);
+    expect(verifyEditCode('Gopi@3644965 ')).toBe(false);
+    expect(verifyEditCode('wrong-code')).toBe(false);
   });
 });
