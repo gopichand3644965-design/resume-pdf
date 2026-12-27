@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   CheckCircle2,
   Download,
@@ -7,6 +8,7 @@ import {
   FileText,
   FolderGit2,
   GraduationCap,
+  Loader2,
   Lock,
   Palette,
   RefreshCw,
@@ -30,8 +32,7 @@ import { SkillsSection } from './components/editor/SkillsSection';
 import { SocialLinksSection } from './components/editor/SocialLinksSection';
 import { ResumePreview } from './components/preview/ResumePreview';
 import { createEmptyResume, createSampleResume } from './data/defaultResume';
-import { localResumeStorage } from './services/storage';
-import { isSupabaseConfigured } from './services/supabaseClient';
+import { resumeDatabaseStorage } from './services/storage';
 import type { EditorTabId, OptionalSectionKey, ResumeData } from './types/resume';
 
 const NAV_ITEMS: { id: EditorTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -45,24 +46,23 @@ const NAV_ITEMS: { id: EditorTabId; label: string; icon: React.ComponentType<{ c
 ];
 
 export function App() {
-  const [resume, setResume] = useState<ResumeData>(() => localResumeStorage.load());
+  const [resume, setResume] = useState<ResumeData>(() => createEmptyResume());
+  const [isLoadingDb, setIsLoadingDb] = useState(true);
+  const [dbError, setDbError] = useState<string | null>(null);
   const [isEditorUnlocked, setIsEditorUnlocked] = useState(false);
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<EditorTabId>('personal');
-  const [saveStatus, setSaveStatus] = useState<
-    'saved' | 'saving' | 'cloud-synced' | 'local-only' | 'setup-needed'
-  >(isSupabaseConfigured ? 'cloud-synced' : 'local-only');
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
+  const [saveStatus, setSaveStatus] = useState<'synced' | 'saving' | 'error'>('synced');
+  // Default mobile to Live Preview so anyone opening the link sees the resume immediately
+  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('preview');
   const [zoom, setZoom] = useState(0.76);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
-  const isFirstRender = useRef(true);
-  const hasUserEditedRef = useRef(false);
-  const cloudNeedsInitialSeedRef = useRef(false);
+  const skipNextAutoSaveRef = useRef(true);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -74,86 +74,88 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Background hydration from Supabase on mount (never blocks first paint)
-  useEffect(() => {
-    let active = true;
-    localResumeStorage.loadCloud().then((result) => {
-      if (!active || hasUserEditedRef.current) return;
-      if (result.status === 'synced' && result.data) {
-        localResumeStorage.save(result.data);
-        setResume(result.data);
-        setSaveStatus('cloud-synced');
-        cloudNeedsInitialSeedRef.current = false;
-      } else if (result.status === 'empty') {
-        cloudNeedsInitialSeedRef.current = true;
-        setSaveStatus('local-only');
-      } else if (result.status === 'error') {
-        console.warn('Supabase load skipped:', result.message);
-        setSaveStatus(result.missingTable ? 'setup-needed' : 'local-only');
-      }
-    });
-    return () => {
-      active = false;
-    };
+  const fetchFromDatabase = useCallback(async () => {
+    setIsLoadingDb(true);
+    setDbError(null);
+    const result = await resumeDatabaseStorage.loadCloud();
+    if (result.status === 'synced' && result.data) {
+      skipNextAutoSaveRef.current = true;
+      setResume(result.data);
+      setSaveStatus('synced');
+    } else if (result.status === 'empty') {
+      skipNextAutoSaveRef.current = true;
+      setResume(createEmptyResume());
+      setSaveStatus('synced');
+    } else if (result.status === 'error') {
+      setDbError(result.message);
+      setSaveStatus('error');
+    }
+    setIsLoadingDb(false);
   }, []);
 
-  // Auto-save to LocalStorage (250ms) and Supabase (650ms) when editor is unlocked
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    fetchFromDatabase();
+  }, [fetchFromDatabase]);
+
+  const persistNowToDatabase = async (nextData: ResumeData) => {
+    setSaveStatus('saving');
+    const res = await resumeDatabaseStorage.saveCloud(nextData);
+    if (res.status === 'synced') {
+      setSaveStatus('synced');
+      setDbError(null);
+      return true;
+    }
+    setSaveStatus('error');
+    setDbError(res.status === 'error' ? res.message : 'Database connection unavailable.');
+    showToast('Failed to save changes to database. Please check connection.', 'error');
+    return false;
+  };
+
+  // Debounced auto-save directly to Supabase database whenever unlocked & edited
+  useEffect(() => {
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
       return;
     }
     if (!isEditorUnlocked) {
       return;
     }
+
     setSaveStatus('saving');
-    const localTimer = setTimeout(() => {
-      localResumeStorage.save(resume);
-      if (!isSupabaseConfigured) {
-        setSaveStatus('local-only');
-      }
-    }, 250);
-
-    const cloudTimer = setTimeout(async () => {
-      if (!isSupabaseConfigured) return;
-      const res = await localResumeStorage.saveCloud(resume);
+    const timer = setTimeout(async () => {
+      const res = await resumeDatabaseStorage.saveCloud(resume);
       if (res.status === 'synced') {
-        cloudNeedsInitialSeedRef.current = false;
-        setSaveStatus('cloud-synced');
-      } else if (res.status === 'error' && res.missingTable) {
-        setSaveStatus('setup-needed');
+        setSaveStatus('synced');
+        setDbError(null);
       } else {
-        setSaveStatus('local-only');
+        setSaveStatus('error');
+        setDbError(res.status === 'error' ? res.message : 'Database save failed.');
       }
-    }, 650);
+    }, 450);
 
-    return () => {
-      clearTimeout(localTimer);
-      clearTimeout(cloudTimer);
-    };
+    return () => clearTimeout(timer);
   }, [resume, isEditorUnlocked]);
 
-  const handleUnlockSuccess = async () => {
+  const handleUnlockSuccess = () => {
     setIsEditorUnlocked(true);
     setUnlockModalOpen(false);
-    showToast('Editor unlocked. You can now make changes.');
-    if (isSupabaseConfigured && cloudNeedsInitialSeedRef.current) {
-      const res = await localResumeStorage.saveCloud(resume);
-      if (res.status === 'synced') {
-        cloudNeedsInitialSeedRef.current = false;
-        setSaveStatus('cloud-synced');
-      } else if (res.status === 'error' && res.missingTable) {
-        setSaveStatus('setup-needed');
-      }
-    }
+    showToast('Editor unlocked. All edits save directly to the database.');
   };
+
+  const handleLockEditor = async () => {
+    if (saveStatus === 'saving') {
+      await persistNowToDatabase(resume);
+    }
+    setIsEditorUnlocked(false);
+    showToast('Editor locked. Changes are saved in the database.');
+  };
+
   const guardedSetResume = (updater: (prev: ResumeData) => ResumeData) => {
     if (!isEditorUnlocked) {
       setUnlockModalOpen(true);
       showToast('Enter the access code to unlock editing.', 'error');
       return;
     }
-    hasUserEditedRef.current = true;
     setResume(updater);
   };
 
@@ -180,7 +182,7 @@ export function App() {
   }, []);
 
   const handleDownloadPdf = async () => {
-    if (isDownloadingPdf) return;
+    if (isDownloadingPdf || isLoadingDb) return;
     setIsDownloadingPdf(true);
     try {
       const { downloadResumePdf } = await import('./services/pdfGenerator');
@@ -195,7 +197,7 @@ export function App() {
   };
 
   const handleExportJson = () => {
-    const json = localResumeStorage.exportJson(resume);
+    const json = resumeDatabaseStorage.exportJson(resume);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -217,13 +219,14 @@ export function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         if (typeof reader.result !== 'string') throw new Error('Invalid file');
-        const imported = localResumeStorage.importJson(reader.result);
-        hasUserEditedRef.current = true;
+        const imported = resumeDatabaseStorage.importJson(reader.result);
+        skipNextAutoSaveRef.current = true;
         setResume(imported);
-        showToast('Resume data imported successfully.');
+        const ok = await persistNowToDatabase(imported);
+        if (ok) showToast('Resume imported and saved to database.');
       } catch {
         showToast('Invalid JSON backup file. Please select a valid exported resume JSON.', 'error');
       }
@@ -232,32 +235,32 @@ export function App() {
     e.target.value = '';
   };
 
-  const handleClearAll = () => {
+  const handleClearAll = async () => {
     if (!isEditorUnlocked) {
       setClearModalOpen(false);
       setUnlockModalOpen(true);
       return;
     }
-    localResumeStorage.clear();
     const empty = createEmptyResume();
-    localResumeStorage.save(empty);
-    hasUserEditedRef.current = true;
+    skipNextAutoSaveRef.current = true;
     setResume(empty);
     setClearModalOpen(false);
-    showToast('All resume data cleared.');
+    const ok = await persistNowToDatabase(empty);
+    if (ok) showToast('All resume data cleared from database.');
   };
 
-  const handleLoadSample = () => {
+  const handleLoadSample = async () => {
     if (!isEditorUnlocked) {
       setSampleModalOpen(false);
       setUnlockModalOpen(true);
       return;
     }
     const sample = createSampleResume();
-    hasUserEditedRef.current = true;
+    skipNextAutoSaveRef.current = true;
     setResume(sample);
     setSampleModalOpen(false);
-    showToast('Loaded sample B.Tech student resume.');
+    const ok = await persistNowToDatabase(sample);
+    if (ok) showToast('Sample resume loaded and saved to database.');
   };
 
   const renderActiveEditor = () => {
@@ -356,32 +359,30 @@ export function App() {
                 </span>
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                {!isEditorUnlocked ? (
+                {isLoadingDb ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />
+                    <span>Loading from database...</span>
+                  </>
+                ) : !isEditorUnlocked ? (
                   <>
                     <Lock className="w-3 h-3 text-amber-600" />
-                    <span className="text-amber-700 font-medium">Locked (View &amp; PDF only)</span>
+                    <span className="text-amber-700 font-medium">Locked (Live Database View)</span>
                   </>
                 ) : saveStatus === 'saving' ? (
                   <>
                     <RefreshCw className="w-3 h-3 animate-spin text-amber-500" />
-                    <span>Saving changes...</span>
+                    <span>Saving to database...</span>
                   </>
-                ) : saveStatus === 'cloud-synced' ? (
+                ) : saveStatus === 'error' ? (
                   <>
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                    <span>Synced to Supabase &amp; browser</span>
-                  </>
-                ) : saveStatus === 'setup-needed' ? (
-                  <>
-                    <Lock className="w-3 h-3 text-amber-600" />
-                    <span className="text-amber-700 font-medium">
-                      Run supabase/schema.sql to enable cloud DB
-                    </span>
+                    <AlertTriangle className="w-3 h-3 text-rose-600" />
+                    <span className="text-rose-600 font-medium">Database sync error</span>
                   </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                    <span>Saved locally in browser</span>
+                    <span>Saved in Supabase database</span>
                   </>
                 )}
               </div>
@@ -399,7 +400,7 @@ export function App() {
             />
             <button
               type="button"
-              disabled={isDownloadingPdf}
+              disabled={isDownloadingPdf || isLoadingDb}
               onClick={handleDownloadPdf}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-70 transition-all cursor-pointer"
             >
@@ -414,21 +415,21 @@ export function App() {
           <div className="flex rounded-lg bg-slate-200/70 p-0.5">
             <button
               type="button"
-              onClick={() => setMobilePane('editor')}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                mobilePane === 'editor' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              Editor
-            </button>
-            <button
-              type="button"
               onClick={() => setMobilePane('preview')}
               className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                 mobilePane === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
               }`}
             >
               Live Preview
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('editor')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                mobilePane === 'editor' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              Editor
             </button>
           </div>
         </div>
@@ -472,10 +473,7 @@ export function App() {
               <div className="hidden md:flex flex-col gap-1.5 mt-auto pt-4 border-t border-slate-200/80 px-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsEditorUnlocked(false);
-                    showToast('Editor locked. Changes are now protected.');
-                  }}
+                  onClick={handleLockEditor}
                   className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
                 >
                   <Lock className="w-3.5 h-3.5" />
@@ -520,7 +518,53 @@ export function App() {
           {/* Form Body (Protected by Access Code) */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:max-h-[calc(100vh-57px)]">
             {isEditorUnlocked ? (
-              renderActiveEditor()
+              <div className="space-y-6">
+                {renderActiveEditor()}
+
+                {/* Mobile utility controls when unlocked */}
+                <div className="flex md:hidden flex-wrap gap-2 pt-4 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={handleLockEditor}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Lock Editor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                    Sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <FileJson className="w-3.5 h-3.5" />
+                    Export
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requireUnlockedAction(() => setClearModalOpen(true))}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear
+                  </button>
+                </div>
+              </div>
             ) : (
               <EditorLockGate onUnlock={handleUnlockSuccess} />
             )}
@@ -540,10 +584,18 @@ export function App() {
               <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
               <span className="font-semibold text-slate-800">Live A4 Preview</span>
               <span className="hidden sm:inline text-slate-400">•</span>
-              <span className="hidden sm:inline text-slate-500">Real-time updates</span>
+              <span className="hidden sm:inline text-slate-500">Synced with database</span>
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={fetchFromDatabase}
+                title="Refresh from database"
+                className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDb ? 'animate-spin' : ''}`} />
+              </button>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.35, +(z - 0.08).toFixed(2)))}
@@ -568,14 +620,36 @@ export function App() {
 
           {/* Scrollable A4 Canvas */}
           <div className="flex-1 overflow-auto p-4 sm:p-6 lg:p-8 flex justify-center">
-            <div
-              style={{
-                width: `${794 * zoom}px`,
-                minHeight: `${1123 * zoom}px`,
-              }}
-            >
-              <ResumePreview data={resume} zoom={zoom} />
-            </div>
+            {isLoadingDb ? (
+              <div className="flex flex-col items-center justify-center py-24 text-slate-500">
+                <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mb-3" />
+                <p className="text-sm font-semibold text-slate-700">Loading resume from database...</p>
+                <p className="text-xs text-slate-500 mt-1">Fetching latest saved details</p>
+              </div>
+            ) : dbError && !resume.personal.fullName ? (
+              <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm self-start mt-12">
+                <AlertTriangle className="w-8 h-8 text-rose-500 mx-auto mb-2" />
+                <h2 className="text-sm font-bold text-slate-900">Unable to load resume from database</h2>
+                <p className="text-xs text-slate-600 mt-1">{dbError}</p>
+                <button
+                  type="button"
+                  onClick={fetchFromDatabase}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div
+                style={{
+                  width: `${794 * zoom}px`,
+                  minHeight: `${1123 * zoom}px`,
+                }}
+              >
+                <ResumePreview data={resume} zoom={zoom} />
+              </div>
+            )}
           </div>
         </section>
       </main>
@@ -597,7 +671,7 @@ export function App() {
       <ConfirmModal
         open={clearModalOpen}
         title="Clear All Resume Data?"
-        message="This will permanently erase all your current personal details, education records, projects, skills, and additional sections from this browser. Consider exporting a JSON backup first."
+        message="This will permanently erase all your current personal details, education records, projects, skills, and additional sections from the database. Consider exporting a JSON backup first."
         confirmLabel="Yes, Clear Everything"
         danger
         onConfirm={handleClearAll}
@@ -607,7 +681,7 @@ export function App() {
       <ConfirmModal
         open={sampleModalOpen}
         title="Load Sample Student Resume?"
-        message="This will replace your current resume fields with a pre-filled B.Tech CSE student example so you can explore all features and templates."
+        message="This will replace your current resume in the database with a pre-filled B.Tech CSE student example."
         confirmLabel="Load Sample Data"
         danger={false}
         onConfirm={handleLoadSample}

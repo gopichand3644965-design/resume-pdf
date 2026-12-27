@@ -1,9 +1,8 @@
 import type { ResumeData, ResumeSectionKey } from '../types/resume';
 import { COLOR_THEMES, DEFAULT_SECTION_ORDER } from '../data/constants';
-import { createEmptyResume, createSampleResume } from '../data/defaultResume';
+import { createEmptyResume } from '../data/defaultResume';
 import { getSupabaseClient } from './supabaseClient';
 
-const STORAGE_KEY = 'folioresume_student_data_v1';
 const CLOUD_ROW_ID = 'default';
 const RESUMES_TABLE = 'resumes';
 
@@ -14,14 +13,10 @@ export type CloudSyncResult =
   | { status: 'error'; message: string; missingTable?: boolean };
 
 /**
- * Storage adapter interface designed so localStorage and Supabase cloud
- * persistence work seamlessly together without changing UI components.
+ * Database-backed storage adapter using Supabase as the single source of truth
+ * so all devices and browsers always load and save the same resume data.
  */
 export interface ResumeStorageAdapter {
-  hasLocalData(): boolean;
-  load(): ResumeData;
-  save(data: ResumeData): void;
-  clear(): void;
   exportJson(data: ResumeData): string;
   importJson(rawJson: string): ResumeData;
   loadCloud(): Promise<CloudSyncResult>;
@@ -129,47 +124,7 @@ export function sanitizeResumeData(raw: unknown): ResumeData {
   };
 }
 
-export const localResumeStorage: ResumeStorageAdapter = {
-  hasLocalData(): boolean {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY) !== null;
-    } catch {
-      return false;
-    }
-  },
-
-  load(): ResumeData {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        return createSampleResume();
-      }
-      return sanitizeResumeData(JSON.parse(raw));
-    } catch {
-      return createEmptyResume();
-    }
-  },
-
-  save(data: ResumeData): void {
-    try {
-      const payload: ResumeData = {
-        ...data,
-        updatedAt: data.updatedAt || new Date().toISOString(),
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (err) {
-      console.error('Failed to save resume to LocalStorage:', err);
-    }
-  },
-
-  clear(): void {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch (err) {
-      console.error('Failed to clear resume from LocalStorage:', err);
-    }
-  },
-
+export const resumeDatabaseStorage: ResumeStorageAdapter = {
   exportJson(data: ResumeData): string {
     return JSON.stringify(data, null, 2);
   },
@@ -179,9 +134,7 @@ export const localResumeStorage: ResumeStorageAdapter = {
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('Invalid JSON structure: expected a resume object.');
     }
-    const sanitized = sanitizeResumeData(parsed);
-    this.save(sanitized);
-    return sanitized;
+    return sanitizeResumeData(parsed);
   },
 
   async loadCloud(): Promise<CloudSyncResult> {
