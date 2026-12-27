@@ -11,7 +11,7 @@ export type CloudSyncResult =
   | { status: 'synced'; data?: ResumeData }
   | { status: 'empty' }
   | { status: 'unconfigured' }
-  | { status: 'error'; message: string };
+  | { status: 'error'; message: string; missingTable?: boolean };
 
 /**
  * Storage adapter interface designed so localStorage and Supabase cloud
@@ -196,7 +196,11 @@ export const localResumeStorage: ResumeStorageAdapter = {
         .maybeSingle();
 
       if (error) {
-        return { status: 'error', message: error.message };
+        const missingTable =
+          error.code === 'PGRST205' ||
+          error.code === '42P01' ||
+          error.message.includes('public.resumes');
+        return { status: 'error', message: error.message, missingTable };
       }
       if (!data || !data.data) {
         return { status: 'empty' };
@@ -230,7 +234,11 @@ export const localResumeStorage: ResumeStorageAdapter = {
       );
 
       if (error) {
-        return { status: 'error', message: error.message };
+        const missingTable =
+          error.code === 'PGRST205' ||
+          error.code === '42P01' ||
+          error.message.includes('public.resumes');
+        return { status: 'error', message: error.message, missingTable };
       }
       return { status: 'synced', data: payload };
     } catch (err) {

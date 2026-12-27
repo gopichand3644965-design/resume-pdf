@@ -49,9 +49,9 @@ export function App() {
   const [isEditorUnlocked, setIsEditorUnlocked] = useState(false);
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<EditorTabId>('personal');
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'cloud-synced' | 'local-only'>(
-    isSupabaseConfigured ? 'cloud-synced' : 'local-only'
-  );
+  const [saveStatus, setSaveStatus] = useState<
+    'saved' | 'saving' | 'cloud-synced' | 'local-only' | 'setup-needed'
+  >(isSupabaseConfigured ? 'cloud-synced' : 'local-only');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [zoom, setZoom] = useState(0.76);
@@ -62,6 +62,7 @@ export function App() {
   const importInputRef = useRef<HTMLInputElement>(null);
   const isFirstRender = useRef(true);
   const hasUserEditedRef = useRef(false);
+  const cloudNeedsInitialSeedRef = useRef(false);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -82,9 +83,13 @@ export function App() {
         localResumeStorage.save(result.data);
         setResume(result.data);
         setSaveStatus('cloud-synced');
+        cloudNeedsInitialSeedRef.current = false;
+      } else if (result.status === 'empty') {
+        cloudNeedsInitialSeedRef.current = true;
+        setSaveStatus('local-only');
       } else if (result.status === 'error') {
         console.warn('Supabase load skipped:', result.message);
-        setSaveStatus('local-only');
+        setSaveStatus(result.missingTable ? 'setup-needed' : 'local-only');
       }
     });
     return () => {
@@ -113,7 +118,10 @@ export function App() {
       if (!isSupabaseConfigured) return;
       const res = await localResumeStorage.saveCloud(resume);
       if (res.status === 'synced') {
+        cloudNeedsInitialSeedRef.current = false;
         setSaveStatus('cloud-synced');
+      } else if (res.status === 'error' && res.missingTable) {
+        setSaveStatus('setup-needed');
       } else {
         setSaveStatus('local-only');
       }
@@ -125,6 +133,20 @@ export function App() {
     };
   }, [resume, isEditorUnlocked]);
 
+  const handleUnlockSuccess = async () => {
+    setIsEditorUnlocked(true);
+    setUnlockModalOpen(false);
+    showToast('Editor unlocked. You can now make changes.');
+    if (isSupabaseConfigured && cloudNeedsInitialSeedRef.current) {
+      const res = await localResumeStorage.saveCloud(resume);
+      if (res.status === 'synced') {
+        cloudNeedsInitialSeedRef.current = false;
+        setSaveStatus('cloud-synced');
+      } else if (res.status === 'error' && res.missingTable) {
+        setSaveStatus('setup-needed');
+      }
+    }
+  };
   const guardedSetResume = (updater: (prev: ResumeData) => ResumeData) => {
     if (!isEditorUnlocked) {
       setUnlockModalOpen(true);
@@ -349,6 +371,13 @@ export function App() {
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                     <span>Synced to Supabase &amp; browser</span>
                   </>
+                ) : saveStatus === 'setup-needed' ? (
+                  <>
+                    <Lock className="w-3 h-3 text-amber-600" />
+                    <span className="text-amber-700 font-medium">
+                      Run supabase/schema.sql to enable cloud DB
+                    </span>
+                  </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -493,13 +522,7 @@ export function App() {
             {isEditorUnlocked ? (
               renderActiveEditor()
             ) : (
-              <EditorLockGate
-                onUnlock={() => {
-                  setIsEditorUnlocked(true);
-                  setUnlockModalOpen(false);
-                  showToast('Editor unlocked. You can now make changes.');
-                }}
-              />
+              <EditorLockGate onUnlock={handleUnlockSuccess} />
             )}
           </div>
         </section>
@@ -601,11 +624,7 @@ export function App() {
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-200">
             <EditorLockGate
               compact
-              onUnlock={() => {
-                setIsEditorUnlocked(true);
-                setUnlockModalOpen(false);
-                showToast('Editor unlocked. You can now make changes.');
-              }}
+              onUnlock={handleUnlockSuccess}
               onCancel={() => setUnlockModalOpen(false)}
             />
           </div>
