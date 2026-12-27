@@ -3,19 +3,16 @@ import {
   Award,
   CheckCircle2,
   Download,
-  Eye,
   FileJson,
   FileText,
   FolderGit2,
   GraduationCap,
-  Layers,
   Lock,
   Palette,
   RefreshCw,
   Share2,
   Sparkles,
   Trash2,
-  Unlock,
   Upload,
   User,
   Wrench,
@@ -54,7 +51,6 @@ export function App() {
   const [activeTab, setActiveTab] = useState<EditorTabId>('personal');
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
-  const [fullPreview, setFullPreview] = useState(false);
   const [zoom, setZoom] = useState(0.76);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
@@ -310,9 +306,8 @@ export function App() {
             </div>
           </div>
 
-          {/* Right Toolbar */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Hidden file input for JSON import */}
+          {/* Right Toolbar: Download PDF only */}
+          <div className="flex items-center">
             <input
               ref={importInputRef}
               type="file"
@@ -320,96 +315,6 @@ export function App() {
               onChange={handleImportJson}
               className="hidden"
             />
-
-            <button
-              type="button"
-              onClick={() => {
-                if (isEditorUnlocked) {
-                  setIsEditorUnlocked(false);
-                  showToast('Editor locked. Changes are now protected.');
-                } else {
-                  setUnlockModalOpen(true);
-                }
-              }}
-              title={isEditorUnlocked ? 'Lock editor' : 'Unlock editor with access code'}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                isEditorUnlocked
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-              }`}
-            >
-              {isEditorUnlocked ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Unlocked</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Unlock Edit</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
-              title="Load sample student resume"
-              className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-              Sample Data
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportJson}
-              title="Export resume JSON backup"
-              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <FileJson className="w-3.5 h-3.5 text-slate-600" />
-              <span className="hidden lg:inline">Export JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
-              title="Import resume JSON backup"
-              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 text-slate-600" />
-              <span className="hidden lg:inline">Import JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => requireUnlockedAction(() => setClearModalOpen(true))}
-              title="Clear all resume data"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Clear All</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (window.innerWidth < 1024) {
-                  setMobilePane((p) => (p === 'editor' ? 'preview' : 'editor'));
-                } else {
-                  setFullPreview((p) => !p);
-                }
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                fullPreview || mobilePane === 'preview'
-                  ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{fullPreview ? 'Split View' : 'Preview'}</span>
-            </button>
-
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -421,8 +326,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile/Tablet View Switcher & Quick Backup Bar */}
-        <div className="flex lg:hidden items-center justify-between border-t border-slate-100 bg-slate-50 px-4 py-1.5">
+        {/* Mobile/Tablet View Switcher */}
+        <div className="flex lg:hidden items-center justify-center border-t border-slate-100 bg-slate-50 px-4 py-1.5">
           <div className="flex rounded-lg bg-slate-200/70 p-0.5">
             <button
               type="button"
@@ -443,102 +348,113 @@ export function App() {
               Live Preview
             </button>
           </div>
-          <div className="flex items-center gap-2 md:hidden">
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              Export
-            </button>
-            <span className="text-slate-300">|</span>
-            <button
-              type="button"
-              onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              Import
-            </button>
-            <span className="text-slate-300">|</span>
-            <button
-              type="button"
-              onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
-              className="text-xs font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer"
-            >
-              Sample
-            </button>
-          </div>
         </div>
       </header>
 
       {/* Main Split Workspace */}
       <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col lg:flex-row overflow-hidden">
         {/* LEFT SIDE: EDITOR */}
-        {!fullPreview && (
-          <section
-            aria-label="Resume Editor"
-            className={`${
-              mobilePane === 'editor' ? 'flex' : 'hidden lg:flex'
-            } w-full lg:w-[50%] xl:w-[48%] flex-col md:flex-row border-r border-slate-200 bg-white`}
+        <section
+          aria-label="Resume Editor"
+          className={`${
+            mobilePane === 'editor' ? 'flex' : 'hidden lg:flex'
+          } w-full lg:w-[50%] xl:w-[48%] flex-col md:flex-row border-r border-slate-200 bg-white`}
+        >
+          {/* Sidebar Navigation */}
+          <nav
+            aria-label="Resume Sections"
+            className="flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/70 p-2 md:w-48 shrink-0"
           >
-            {/* Sidebar Navigation */}
-            <nav
-              aria-label="Resume Sections"
-              className="flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/70 p-2 md:w-48 shrink-0"
-            >
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                      active
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
 
-              <div className="hidden md:block mt-auto pt-4 px-2">
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-[11px] text-indigo-900 leading-relaxed">
-                  <div className="flex items-center gap-1.5 font-bold mb-1">
-                    <Layers className="w-3.5 h-3.5 text-indigo-600" />
-                    ATS PDF Ready
-                  </div>
-                  Exported PDFs contain selectable text, clickable links, and omit empty sections &amp; photos.
-                </div>
-              </div>
-            </nav>
-
-            {/* Form Body (Protected by Access Code) */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:max-h-[calc(100vh-57px)]">
-              {isEditorUnlocked ? (
-                renderActiveEditor()
-              ) : (
-                <EditorLockGate
-                  onUnlock={() => {
-                    setIsEditorUnlocked(true);
-                    setUnlockModalOpen(false);
-                    showToast('Editor unlocked. You can now make changes.');
+            {isEditorUnlocked && (
+              <div className="hidden md:flex flex-col gap-1.5 mt-auto pt-4 border-t border-slate-200/80 px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditorUnlocked(false);
+                    showToast('Editor locked. Changes are now protected.');
                   }}
-                />
-              )}
-            </div>
-          </section>
-        )}
+                  className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Lock Editor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => requireUnlockedAction(() => setSampleModalOpen(true))}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                  Sample Data
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-slate-600" />
+                  Export JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => requireUnlockedAction(() => importInputRef.current?.click())}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-slate-600" />
+                  Import JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => requireUnlockedAction(() => setClearModalOpen(true))}
+                  className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear All
+                </button>
+              </div>
+            )}
+          </nav>
+
+          {/* Form Body (Protected by Access Code) */}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:max-h-[calc(100vh-57px)]">
+            {isEditorUnlocked ? (
+              renderActiveEditor()
+            ) : (
+              <EditorLockGate
+                onUnlock={() => {
+                  setIsEditorUnlocked(true);
+                  setUnlockModalOpen(false);
+                  showToast('Editor unlocked. You can now make changes.');
+                }}
+              />
+            )}
+          </div>
+        </section>
 
         {/* RIGHT SIDE: LIVE PREVIEW */}
         <section
           aria-label="Live Resume Preview"
           className={`${
-            mobilePane === 'preview' || fullPreview ? 'flex' : 'hidden lg:flex'
+            mobilePane === 'preview' ? 'flex' : 'hidden lg:flex'
           } flex-1 flex-col bg-slate-200/70 lg:max-h-[calc(100vh-57px)]`}
         >
           {/* Preview Controls Bar */}
